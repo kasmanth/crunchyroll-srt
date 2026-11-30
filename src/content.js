@@ -110,9 +110,9 @@
   async function ingestFile(text, url, force, preload) {
     if (!force && (S.src === 'net' || S.src === 'skip')) return;
     if (!force && seenUrls.has(url)) return;
-    if (force) resetCues();
     seenUrls.add(url);
     if (P.isIndonesianUrl(url)) {
+      if (force) resetCues();
       S.src = 'skip';
       dbgLine('skip: Crunchyroll subtitle already Indonesian (' + shortUrl(url) + ')');
       status('subtitles already Indonesian — overlay off');
@@ -122,6 +122,7 @@
     if (!cues.length) { log('empty parse', url); dbgLine('empty parse ' + shortUrl(url)); return; }
     // Cadangan: URL tanpa penanda bahasa, cek isi cue-nya.
     if (P.looksIndonesian(cues.slice(0, 20).map((c) => c.text).join(' '))) {
+      if (force) resetCues();
       S.src = 'skip';
       dbgLine('skip: subtitle content is Indonesian');
       status('subtitles already Indonesian — overlay off');
@@ -129,6 +130,7 @@
     }
     log('file subtitle', url, cues.length, 'cue');
     dbgLine('file ' + shortUrl(url) + ' ' + text.length + 'b → ' + cues.length + ' cue');
+    if (force) resetCues();
     S.src = 'net';
     S.cues = cues;
     queue.length = 0;
