@@ -10,7 +10,7 @@
   const CHUNK = 60;
   const SCAN_MS = 800;
 
-  const S = { cues: null, overlay: null, video: null, text: '', enabled: true, src: '', busy: false, lastScan: 0 };
+  const S = { cues: null, overlay: null, video: null, text: '', enabled: true, src: '', lastScan: 0 };
   const seenUrls = new Set();   // url yang sudah diterjemah
   const tried = new Set();      // url yang sudah diminta fetch (hindari permintaan berulang)
   const seenCue = new Set();
@@ -99,31 +99,32 @@
 
   // Teks file bisa tertangkap di frame lain (player/iframe), jadi diteruskan ke SW
   // lalu disiarkan ke semua frame; hanya frame yang punya <video> yang mengolah.
-  function onSubText(text, url, fromSW) {
+  function onSubText(text, url, fromSW, manual, preload) {
     if (!text || !url) return;
     if (!fromSW) send({ type: 'subText', text: text, url: url });
-    if (!S.video) { pendingFile = { text: text, url: url }; return; }
+    if (!S.video) { pendingFile = { text: text, url: url, manual: !!manual, preload: !!preload }; return; }
     if (!S.enabled) return;
-    ingestFile(text, url);
+    ingestFile(text, url, !!manual, !!preload);
   }
 
-  async function ingestFile(text, url) {
-    if (S.src === 'net' || S.src === 'skip') return;
-    if (seenUrls.has(url)) return;
+  async function ingestFile(text, url, force, preload) {
+    if (!force && (S.src === 'net' || S.src === 'skip')) return;
+    if (!force && seenUrls.has(url)) return;
+    if (force) resetCues();
     seenUrls.add(url);
     if (P.isIndonesianUrl(url)) {
       S.src = 'skip';
-      dbgLine('skip: subtitle Crunchyroll sudah Indonesia (' + shortUrl(url) + ')');
-      status('subtitle sudah Indonesia — overlay dimatikan');
+      dbgLine('skip: Crunchyroll subtitle already Indonesian (' + shortUrl(url) + ')');
+      status('subtitles already Indonesian — overlay off');
       return;
     }
     const cues = P.parse(text);
-    if (!cues.length) { log('parse kosong', url); dbgLine('parse kosong ' + shortUrl(url)); return; }
+    if (!cues.length) { log('empty parse', url); dbgLine('empty parse ' + shortUrl(url)); return; }
     // Cadangan: URL tanpa penanda bahasa, cek isi cue-nya.
     if (P.looksIndonesian(cues.slice(0, 20).map((c) => c.text).join(' '))) {
       S.src = 'skip';
-      dbgLine('skip: isi subtitle berbahasa Indonesia');
-      status('subtitle sudah Indonesia — overlay dimatikan');
+      dbgLine('skip: subtitle content is Indonesian');
+      status('subtitles already Indonesian — overlay off');
       return;
     }
     log('file subtitle', url, cues.length, 'cue');
@@ -132,9 +133,28 @@
     S.cues = cues;
     queue.length = 0;
     for (const c of cues) queue.push(c);
+    // Cue yang sedang tampil diterjemah duluan supaya overlay tidak kosong
+    // selama batch satu file (~1 menit untuk 60 cue) selesai.
+    const v = S.video;
+    const nowCue = v ? findCue(v.currentTime) : null;
+    if (!preload && nowCue && !nowCue.tr) {
+      const qi = queue.indexOf(nowCue);
+      if (qi >= 0) queue.splice(qi, 1);
+      send({ type: 'translate', strings: [nowCue.text] }).then((r) => {
+        if (r.ok && r.out[0]) nowCue.tr = r.out[0];
+        else if (!r.ok) { status('error: ' + r.err); dbgLine('active cue failed: ' + r.err); }
+      });
+    }
     diag('net:' + cues.length);
-    status('menerjemah ' + cues.length + ' cue');
-    drain();
+    status('translating ' + cues.length + ' cues');
+    if (!preload) return void drain();
+    // Manual load: translate the whole file first, then reload so playback
+    // starts with Indonesian cues already cached.
+    try { await chrome.storage.local.set({ manualSub: { href: location.href, url: url, text: text } }); } catch (_) {}
+    const res = await drain();
+    if (res.failed) { status('translation failed — not reloading'); return; }
+    status('translation done — reloading');
+    send({ type: 'reloadTab' });
   }
 
   const SUB_RE = /\.(vtt|ass|ssa|srt|ttml)(\?|#|$)|(?:^|\/)(?:subtitle|captions?|timed?text|texttrack)(?:\/|$|\?)/i;
@@ -150,11 +170,11 @@
   function onInfo(json) {
     let data;
     try { data = JSON.parse(json); }
-    catch (err) { dbgLine('info bukan JSON: ' + String(err.message || err).slice(0, 60)); return; }
+    catch (err) { dbgLine('info is not JSON: ' + String(err.message || err).slice(0, 60)); return; }
     const url = P.pickSubtitleUrl(data);
     if (!url) {
       const keys = Object.keys(data || {});
-      diag('playback tanpa subtitle EN');
+      diag('playback without EN subtitles');
       dbgLine('playback keys=' + keys.join(',').slice(0, 80));
       return;
     }
@@ -202,7 +222,7 @@
       if (t.kind !== 'subtitles' && t.kind !== 'captions') continue;
       if (t.mode === 'showing' && /^id/i.test(t.language || '')) {
         S.src = 'skip';
-        dbgLine('skip: track Indonesia aktif');
+        dbgLine('skip: Indonesian track active');
         return;
       }
       if (!/^en/i.test(t.language || '')) continue;
@@ -261,8 +281,8 @@
       if (!dom.idLogged) {
         dom.idLogged = true;
         S.src = 'skip';
-        dbgLine('skip: teks subtitle di layar berbahasa Indonesia');
-        status('subtitle sudah Indonesia — overlay dimatikan');
+        dbgLine('skip: on-screen subtitle is Indonesian');
+        status('subtitles already Indonesian — overlay off');
       }
       return;
     }
@@ -316,28 +336,34 @@
 
   // --- terjemah bertahap ---------------------------------------------------
 
-  async function drain() {
-    if (S.busy) return;
-    S.busy = true;
-    let done = 0;
-    while (queue.length) {
-      const batch = queue.splice(0, CHUNK);
-      const uniq = Array.from(new Set(batch.map((c) => c.text)));
-      const r = await send({ type: 'translate', strings: uniq });
-      if (!r.ok) {
-        status('error: ' + r.err);
-        log('translate gagal', r.err);
-        dbgLine('terjemah GAGAL: ' + r.err);
-      } else {
-        done += batch.length;
-        dbgLine('terjemah ' + done + ' cue');
+  let drainPromise = null;
+
+  function drain() {
+    if (drainPromise) return drainPromise;
+    drainPromise = (async () => {
+      let done = 0;
+      let failed = 0;
+      while (queue.length) {
+        const batch = queue.splice(0, CHUNK);
+        const uniq = Array.from(new Set(batch.map((c) => c.text)));
+        const r = await send({ type: 'translate', strings: uniq });
+        if (!r.ok) {
+          failed++;
+          status('error: ' + r.err);
+          log('translate failed', r.err);
+          dbgLine('translation FAILED: ' + r.err);
+        } else {
+          done += batch.length;
+          dbgLine('translated ' + done + ' cues');
+        }
+        const map = new Map();
+        if (r.ok) uniq.forEach((s, i) => map.set(s, r.out[i] || ''));
+        for (const c of batch) c.tr = map.get(c.text) || c.tr || '';
       }
-      const map = new Map();
-      if (r.ok) uniq.forEach((s, i) => map.set(s, r.out[i] || ''));
-      for (const c of batch) c.tr = map.get(c.text) || '';
-    }
-    S.busy = false;
-    dbgLine('terjemah berhenti (antrian habis)');
+      dbgLine('translation stopped (queue empty)');
+      return { failed };
+    })().finally(() => { drainPromise = null; });
+    return drainPromise;
   }
 
   // --- loop ----------------------------------------------------------------
@@ -349,17 +375,17 @@
     if (v !== S.video) {
       S.video = v;
       resetCues();
-      if (v) { status('video terdeteksi'); dbgLine('video terdeteksi'); }
+      if (v) { status('video detected'); dbgLine('video detected'); }
     }
     if (!v || !S.enabled) return;
-    if (pendingFile) { const p = pendingFile; pendingFile = null; ingestFile(p.text, p.url); }
+    if (pendingFile) { const p = pendingFile; pendingFile = null; ingestFile(p.text, p.url, p.manual, p.preload); }
 
     const now = performance.now();
     if (now - S.lastScan > SCAN_MS) { S.lastScan = now; scan(); }
 
     if ((S.src === 'net' || S.src === 'track') && S.cues && S.cues.length) {
       const cue = findCue(v.currentTime);
-      paint(!v.paused && cue ? cue.tr || '' : '');
+      paint(cue ? cue.tr || cue.text : '');
     } else if (S.src === 'dom' && (v.paused || now - dom.shownAt > 8000)) {
       paint('');
     }
@@ -382,17 +408,24 @@
   });
 
   try {
-    chrome.runtime.onMessage.addListener((m) => {
-      if (m && m.type === 'subText') onSubText(m.text, m.url, true);
+    chrome.runtime.onMessage.addListener((m, _sender, reply) => {
+      if (!m || m.type !== 'subText') return;
+      onSubText(m.text, m.url, true, m.manual, m.manual);
+      reply({ ok: true });
     });
   } catch (_) {}
 
   document.addEventListener('fullscreenchange', () => { if (S.overlay) ensureOverlay(); });
 
   try {
-    chrome.storage.local.get({ enabled: true }, (r) => {
+    chrome.storage.local.get({ enabled: true, manualSub: null }, (r) => {
       S.enabled = r.enabled !== false;
-      if (!S.enabled) dbgLine('NONAKTIF — klik ikon toolbar');
+      if (!S.enabled) dbgLine('OFF — click the toolbar icon');
+      // Manual subtitle survives the post-translation reload for this page.
+      const m = r.manualSub;
+      if (m && m.text && m.url && m.href === location.href) {
+        pendingFile = { text: m.text, url: m.url, manual: true, preload: false };
+      }
     });
     chrome.storage.onChanged.addListener((ch) => {
       if (!ch.enabled) return;
@@ -406,5 +439,5 @@
   try { ver = chrome.runtime.getManifest().version; } catch (_) {}
   dbgLine('boot v' + ver + ' ' + location.host + location.pathname.slice(0, 60));
   if (!P) dbgLine('SubxParse TIDAK termuat');
-  log('content siap');
+  log('content ready');
 })();

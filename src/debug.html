@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="id">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <title>Crunchyroll Subtitle — debug</title>
@@ -16,27 +16,36 @@
   .href { font-size: 11px; color: #666; margin-bottom: 3px; word-break: break-all; }
   .ok { color: #0a7; } .err { color: #c00; }
   .kv { font-family: ui-monospace, monospace; font-size: 12px; }
+  .hint { margin: 0 0 8px; color: #666; font-size: 12px; max-width: 900px; }
+  .hint code { font-family: ui-monospace, monospace; }
 </style>
 </head>
 <body>
 <h1>Crunchyroll Subtitle — debug</h1>
-<div class="kv" id="state">memuat…</div>
+<div class="kv" id="state">loading…</div>
 
 <div class="row" style="margin-top:10px">
-  <button id="on">Aktifkan</button>
-  <button id="off">Nonaktifkan</button>
-  <button id="reloadTabs">Reload tab video</button>
+  <button id="on">Enable</button>
+  <button id="off">Disable</button>
+  <button id="reloadTabs">Reload video tab</button>
   <button id="test">Test API</button>
   <button id="reloadCfg">Reload config</button>
-  <button id="clear">Hapus log</button>
+  <button id="clear">Clear log</button>
   <button id="refresh">Refresh</button>
   <span id="msg"></span>
 </div>
 
-<h2>Subtitle URL manual</h2>
+<h2>Manual subtitle URL</h2>
+<p class="hint">
+  Browse <a href="https://jimaku.cc/" target="_blank" rel="noopener">jimaku.cc</a> in a new tab,
+  open the anime entry, then <b>right-click the subtitle file link</b> and choose
+  <b>Copy link address</b>. Paste it below and press <b>Load</b>.
+  The link must point to the file itself, e.g.
+  <code>https://jimaku.cc/entry/…/download/….srt</code>.
+</p>
 <div class="row">
-  <input type="text" id="url" placeholder="https://…/subtitle/….ass atau .vtt">
-  <button id="load">Muat</button>
+  <input type="text" id="url" placeholder="https://jimaku.cc/entry/…/download/….srt">
+  <button id="load">Load</button>
 </div>
 
 <h2>Log per frame</h2>

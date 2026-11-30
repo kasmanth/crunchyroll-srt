@@ -39,12 +39,12 @@ async function syncAction() {
     await chrome.action.setBadgeText({ text: on ? 'ID' : '' });
     await chrome.action.setBadgeBackgroundColor({ color: '#6D28D9' });
     await chrome.action.setTitle({
-      title: 'Crunchyroll Subtitle: ' + (on ? 'aktif' : 'nonaktif') +
+      title: 'Crunchyroll Subtitle: ' + (on ? 'active' : 'inactive') +
         (r.lastStatus ? ' · ' + r.lastStatus : '') +
-        '\nKlik = ' + (on ? 'nonaktifkan' : 'aktifkan') + ' · klik kanan = debug',
+        '\nClick = ' + (on ? 'disable' : 'enable') + ' · right-click = debug',
     });
   } catch (e) {
-    console.warn('syncAction gagal', e);
+    console.warn('syncAction failed', e);
   }
 }
 
@@ -78,10 +78,6 @@ chrome.storage.onChanged.addListener((ch, area) => {
 function setupMenus() {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create(
-      { id: 'subx-toggle', title: 'Crunchyroll Subtitle: ON / OFF', contexts: ['action'] },
-      () => void chrome.runtime.lastError,
-    );
-    chrome.contextMenus.create(
       { id: 'subx-debug', title: 'Crunchyroll Subtitle: Debug', contexts: ['action'] },
       () => void chrome.runtime.lastError,
     );
@@ -96,7 +92,6 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.runtime.onStartup.addListener(syncAction);
 
 chrome.contextMenus.onClicked.addListener((info) => {
-  if (info.menuItemId === 'subx-toggle') return void toggle();
   if (info.menuItemId === 'subx-debug') chrome.tabs.create({ url: chrome.runtime.getURL('src/debug.html') });
 });
 
@@ -107,12 +102,12 @@ setupMenus();
 
 const relayed = new Map();
 
-function relay(tabId, text, url) {
+function relay(tabId, text, url, manual) {
   const k = tabId + '|' + url;
-  if (relayed.has(k)) return;
+  if (!manual && relayed.has(k)) return;
   relayed.set(k, Date.now());
   if (relayed.size > 200) relayed.delete(relayed.keys().next().value);
-  chrome.tabs.sendMessage(tabId, { type: 'subText', text: text, url: url }).catch(() => {});
+  return chrome.tabs.sendMessage(tabId, { type: 'subText', text: text, url: url, manual: !!manual });
 }
 
 // --- API terjemah ---------------------------------------------------------
@@ -142,15 +137,15 @@ function extractArray(s) {
 }
 
 async function callLLM(c, batch) {
-  if (!c.model || !c.apiUrl) throw new Error('config kosong — jalankan npm run build');
+  if (!c.model || !c.apiUrl) throw new Error('empty config — run npm run build');
   const body = {
     model: c.model,
     temperature: 0.2,
     messages: [
       {
         role: 'system',
-        content: 'Translate each string from English to natural casual Indonesian for subtitles. ' +
-          'Keep character names, honorifics and \\n line breaks. ' +
+        content: 'Translate each string to natural casual Indonesian for subtitles. ' +
+          'The source may be any language. Keep character names, honorifics, numbers and \\n line breaks. ' +
           'Return ONLY a JSON array of ' + batch.length + ' strings, same order, no commentary.',
       },
       { role: 'user', content: JSON.stringify(batch) },
@@ -169,10 +164,10 @@ async function callLLM(c, batch) {
     if (!res.ok) throw new Error(res.status + ': ' + txt.slice(0, 200));
     let content = '';
     try { content = JSON.parse(txt).choices[0].message.content || ''; }
-    catch (_) { throw new Error('respons bukan JSON: ' + txt.slice(0, 120)); }
+    catch (_) { throw new Error('response is not JSON: ' + txt.slice(0, 120)); }
     const arr = extractArray(content);
     if (!Array.isArray(arr) || arr.length !== batch.length) {
-      throw new Error('jumlah string salah (' + (arr ? arr.length : 'null') + '/' + batch.length + ')');
+      throw new Error('wrong string count (' + (arr ? arr.length : 'null') + '/' + batch.length + ')');
     }
     return arr.map((x) => (typeof x === 'string' ? x : String(x == null ? '' : x)));
   } finally {
@@ -228,7 +223,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   const tabId = sender && sender.tab && sender.tab.id;
 
   if (msg.type === 'subText') {
-    if (tabId != null) relay(tabId, msg.text, msg.url);
+    if (tabId != null) relay(tabId, msg.text, msg.url).catch(() => {});
     reply({ ok: true });
     return;
   }
@@ -237,7 +232,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     // Fallback saat fetch di page kena CORS: SW punya host permission.
     fetch(msg.url, { credentials: 'include' })
       .then((r) => (r.ok ? r.text() : Promise.reject(new Error('HTTP ' + r.status))))
-      .then((text) => { relay(tabId, text, msg.url); reply({ ok: true }); })
+      .then((text) => { relay(tabId, text, msg.url).catch(() => {}); reply({ ok: true }); })
       .catch((e) => reply({ ok: false, err: String(e.message || e) }));
     return true;
   }
@@ -264,6 +259,11 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     reloadCrTabs().then((count) => reply({ ok: true, count }), (e) => reply({ ok: false, err: String(e) }));
     return true;
   }
+  if (msg.type === 'reloadTab') {
+    if (tabId != null) chrome.tabs.reload(tabId);
+    reply({ ok: true });
+    return;
+  }
   if (msg.type === 'toggle' || msg.type === 'setEnabled') {
     const want = msg.type === 'setEnabled' ? !!msg.value : null;
     chrome.storage.local.get({ enabled: true }).then(
@@ -289,10 +289,23 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   }
   if (msg.type === 'loadSubUrl') {
     const target = msg.tabId != null ? msg.tabId : tabId;
-    if (target == null || !msg.url) { reply({ ok: false, err: 'tab video tidak ditemukan' }); return; }
-    fetch(msg.url)
-      .then((r) => (r.ok ? r.text() : Promise.reject(new Error('HTTP ' + r.status))))
-      .then((text) => { relay(target, text, msg.url); reply({ ok: true, bytes: text.length }); })
+    if (target == null || !msg.url) { reply({ ok: false, err: 'video tab not found' }); return; }
+    const url = String(msg.url);
+    fetch(url, { credentials: 'include' })
+      .then((r) => {
+        if (!r.ok) return Promise.reject(new Error('HTTP ' + r.status));
+        const ct = (r.headers.get('content-type') || '').toLowerCase();
+        return r.text().then((text) => ({ text, ct }));
+      })
+      .then(({ text, ct }) => {
+        if (/text\/html|xhtml/.test(ct)) {
+          return reply({ ok: false, err: 'URL is a web page, not a subtitle file — use the .srt/.ass download link' });
+        }
+        return relay(target, text, url, true).then(
+          () => reply({ ok: true, bytes: text.length }),
+          (e) => reply({ ok: false, bytes: text.length, err: 'content script did not receive: ' + String(e.message || e) }),
+        );
+      })
       .catch((e) => reply({ ok: false, err: String(e.message || e) }));
     return true;
   }

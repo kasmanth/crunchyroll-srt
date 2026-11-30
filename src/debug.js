@@ -21,15 +21,15 @@ async function crTabs() {
 async function loadState() {
   const r = await send({ type: 'state' });
   const s = await chrome.storage.local.get({ lastStatus: '—', diag: '—', enabled: null, lastToggle: '—', lastConfigError: '' });
-  if (!r || !r.ok) { stateEl.textContent = 'config tidak terbaca: ' + ((r && r.err) || '?'); return; }
+  if (!r || !r.ok) { stateEl.textContent = 'config unreadable: ' + ((r && r.err) || '?'); return; }
   let host = r.apiUrl || '-';
   try { host = new URL(r.apiUrl).host; } catch (_) {}
   stateEl.textContent =
-    'aktif=' + (r.enabled ? 'ya' : 'TIDAK') +
-    ' (storage=' + String(s.enabled) + ', toggle terakhir ' + s.lastToggle + ')' +
-    '\nmodel=' + (r.model || 'KOSONG') +
+    'enabled=' + (r.enabled ? 'yes' : 'NO') +
+    ' (storage=' + String(s.enabled) + ', last toggle ' + s.lastToggle + ')' +
+    '\nmodel=' + (r.model || 'EMPTY') +
     ' · host=' + host +
-    ' · key=' + (r.hasKey ? 'ada' : 'KOSONG') +
+    ' · key=' + (r.hasKey ? 'present' : 'EMPTY') +
     (r.configError ? '\nCONFIG ERROR: ' + r.configError : '') +
     '\nstatus=' + s.lastStatus +
     '\ndiag=' + s.diag;
@@ -37,12 +37,12 @@ async function loadState() {
 
 $('#reloadTabs').addEventListener('click', async () => {
   const r = await send({ type: 'reloadTabs' });
-  say(r && r.ok ? 'reload ' + r.count + ' tab' : 'gagal: ' + ((r && r.err) || '?'), r && r.ok ? 'ok' : 'err');
+  say(r && r.ok ? 'reloaded ' + r.count + ' tab(s)' : 'failed: ' + ((r && r.err) || '?'), r && r.ok ? 'ok' : 'err');
 });
 
 $('#reloadCfg').addEventListener('click', async () => {
   const r = await send({ type: 'reloadConfig' });
-  say(r && r.ok ? 'config: ' + (r.model || 'KOSONG') + (r.configError ? ' · ' + r.configError : '') : 'gagal',
+  say(r && r.ok ? 'config: ' + (r.model || 'EMPTY') + (r.configError ? ' · ' + r.configError : '') : 'failed',
     r && r.ok && !r.configError ? 'ok' : 'err');
   await loadState();
 });
@@ -51,7 +51,7 @@ async function loadFrames() {
   const all = await chrome.storage.local.get(null);
   const keys = Object.keys(all).filter((k) => k.indexOf('dbg:') === 0);
   const frames = keys.map((k) => all[k]).filter((f) => f && f.lines);
-  if (!frames.length) { framesEl.textContent = 'belum ada log — buka episode & putar'; return; }
+  if (!frames.length) { framesEl.textContent = 'no logs yet — open an episode and play'; return; }
   frames.sort((a, b) => (a.href || '').localeCompare(b.href || ''));
   framesEl.textContent = '';
   for (const f of frames) {
@@ -59,7 +59,7 @@ async function loadFrames() {
     wrap.className = 'frame';
     const href = document.createElement('div');
     href.className = 'href';
-    href.textContent = f.href || '(tanpa href)';
+    href.textContent = f.href || '(no href)';
     const pre = document.createElement('pre');
     pre.textContent = f.lines.join('\n');
     wrap.append(href, pre);
@@ -76,7 +76,7 @@ $('#refresh').addEventListener('click', refresh);
 
 async function setOn(value) {
   const r = await send({ type: 'setEnabled', value });
-  if (!r || !r.ok) return say('gagal: ' + ((r && r.err) || '?'), 'err');
+  if (!r || !r.ok) return say('failed: ' + ((r && r.err) || '?'), 'err');
   say('enabled=' + r.enabled, r.enabled ? 'ok' : 'err');
   await loadState();
 }
@@ -87,25 +87,25 @@ $('#off').addEventListener('click', () => setOn(false));
 $('#test').addEventListener('click', async () => {
   say('testing…');
   const r = await send({ type: 'test' });
-  if (!r || !r.ok) return say('gagal: ' + ((r && r.err) || '?'), 'err');
+  if (!r || !r.ok) return say('failed: ' + ((r && r.err) || '?'), 'err');
   say(r.out.join(' | '), 'ok');
 });
 
 $('#clear').addEventListener('click', async () => {
   const r = await send({ type: 'clearDebug' });
-  say(r && r.ok ? 'log dihapus' : 'gagal hapus', r && r.ok ? 'ok' : 'err');
+  say(r && r.ok ? 'log cleared' : 'clear failed', r && r.ok ? 'ok' : 'err');
   await loadFrames();
 });
 
 $('#load').addEventListener('click', async () => {
   const url = $('#url').value.trim();
-  if (!url) return say('URL kosong', 'err');
+  if (!url) return say('URL is empty', 'err');
   const tabs = await crTabs();
   const tabId = tabs.length ? tabs[0].id : undefined;
-  if (tabId == null) return say('tab Crunchyroll tidak ditemukan', 'err');
-  say('memuat…');
+  if (tabId == null) return say('Crunchyroll tab not found', 'err');
+  say('loading…');
   const r = await send({ type: 'loadSubUrl', url, tabId });
-  say(r && r.ok ? 'dimuat ' + r.bytes + ' byte' : 'gagal: ' + ((r && r.err) || '?'), r && r.ok ? 'ok' : 'err');
+  say(r && r.ok ? 'loaded ' + r.bytes + ' bytes — translating, video will reload' : 'failed: ' + ((r && r.err) || '?'), r && r.ok ? 'ok' : 'err');
   await loadFrames();
 });
 

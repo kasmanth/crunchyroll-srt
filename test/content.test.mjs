@@ -21,6 +21,7 @@ function makeEl(tag) {
 }
 
 const translated = [];
+const rtListeners = [];
 const vtt = 'WEBVTT\n\n1\n00:00:01.000 --> 00:00:04.000\nHello there\n\n2\n00:00:05.000 --> 00:00:07.000\nSecond line\n';
 
 const video = {
@@ -54,7 +55,7 @@ const chrome = {
         cb({ ok: true, out: msg.strings.map((s) => 'ID:' + s) });
       } else cb({ ok: true });
     },
-    onMessage: { addListener: () => {} },
+    onMessage: { addListener: (fn) => rtListeners.push(fn) },
     getManifest: () => ({ version: 'test' }),
   },
   storage: {
@@ -119,5 +120,15 @@ assert.equal(overlay.firstChild.textContent, 'ID:Hello there');
 video.currentTime = 4.5;
 pump(2);
 assert.equal(overlay.firstChild.textContent, '');
+
+// URL manual harus menimpa subtitle otomatis, termasuk URL yang sama.
+assert.equal(rtListeners.length, 1, 'listener runtime terpasang');
+const manualVtt = 'WEBVTT\n\n1\n00:00:10.000 --> 00:00:12.000\nこんにちは\n';
+rtListeners[0]({ type: 'subText', text: manualVtt, url: 'https://x/manual.vtt', manual: true }, {}, () => {});
+await new Promise((r) => setTimeout(r, 10));
+assert.ok(translated.includes('こんにちは'), 'URL manual non-Inggris diterjemah');
+video.currentTime = 11;
+pump(2);
+assert.equal(overlay.firstChild.textContent, 'ID:こんにちは', 'cue manual tampil');
 
 console.log('content: ok');
