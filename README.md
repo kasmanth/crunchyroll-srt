@@ -1,76 +1,76 @@
 # Crunchyroll Subtitle
 
-Extension Chrome (MV3) yang menerjemahkan subtitle Inggris Crunchyroll ke Indonesia, lalu menampilkannya **di atas** subtitle asli.
+Chrome extension (MV3) that translates Crunchyroll's English subtitles into Indonesian and displays them **above** the original subtitles.
 
-Original tetap di bawah (tidak diubah). Terjemahan = overlay terpisah.
+The original stays below (unchanged). The translation is a separate overlay.
 
-## Pasang
+## Install
 
-1. `cp .env.example .env`, isi key, lalu `node scripts/build.mjs` (atau `npm run build`).
-2. `chrome://extensions` → Developer mode → **Load unpacked** → pilih folder ini.
-3. Buka episode Crunchyroll. Overlay terjemahan muncul di atas subtitle asli.
+1. `cp .env.example .env`, fill in the key, then run `node scripts/build.mjs` (or `npm run build`).
+2. `chrome://extensions` → Developer mode → **Load unpacked** → select this folder.
+3. Open a Crunchyroll episode. The translation overlay appears above the original subtitles.
 
-Ikon toolbar = tombol on/off. Aktif: berwarna + badge `ID`. Nonaktif: abu-abu + tanpa badge.
-Hover ikon menampilkan status terakhir (`video terdeteksi`, `net:812`, `error: …`).
+The toolbar icon is the on/off button. Active: colored + `ID` badge. Inactive: gray + no badge.
+Hovering the icon shows the last status (`video terdeteksi`, `net:812`, `error: …`).
 
-`.env` dibaca sekali saat build, hasilnya jadi `src/config.json`. Ubah `.env` → `npm run build` → reload extension.
-API key tidak pernah masuk UI.
+`.env` is read once at build time and written to `src/config.json`. Change `.env` → `npm run build` → reload the extension.
+The API key never enters the UI.
 
-## Konfigurasi
+## Configuration
 
-| `.env` | Isi |
+| `.env` | Contents |
 |---|---|
 | `LLM_MODEL` | `deepseek/deepseek-v4.1-flash` |
-| `LLM_API_URL` | `https://api.commandcode.ai/provider/v1` (otomatis + `/chat/completions`) |
-| `LLM_API_KEY` | key provider |
-| `LLM_HEADER` | JSON, mis. `{"User-Agent":"ai-translator/1.0"}` |
+| `LLM_API_URL` | `https://api.commandcode.ai/provider/v1` (appends `/chat/completions` automatically) |
+| `LLM_API_KEY` | provider key |
+| `LLM_HEADER` | JSON, e.g. `{"User-Agent":"ai-translator/1.0"}` |
 
-`.env` dan `src/config.json` masuk `.gitignore` — key tidak ikut ter-commit.
+`.env` and `src/config.json` are in `.gitignore` — keys are never committed.
 
-Header terlarang browser (mis. `User-Agent`) diabaikan diam-diam, tidak menggagalkan request.
+Headers forbidden by the browser (e.g. `User-Agent`) are silently dropped and do not fail the request.
 
-## Alur
+## Flow
 
 ```mermaid
 flowchart LR
-  A[hook.js MAIN world<br/>patch fetch/XHR] -->|playback JSON / file subtitle| B[content.js<br/>parse VTT/ASS]
+  A[hook.js MAIN world<br/>patch fetch/XHR] -->|playback JSON / subtitle file| B[content.js<br/>parse VTT/ASS]
   B -->|1,2 relay cross-frame| C[background.js]
-  C -->|siar ke semua frame| B
-  B -->|batch 60 string| C
-  C -->|terjemahan + cache| B
+  C -->|broadcast to all frames| B
+  B -->|batch 60 strings| C
+  C -->|translation + cache| B
   B -->|rAF + currentTime| D[overlay div<br/>bottom 17vh]
 ```
 
-- Sumber cue, berurutan: file subtitle dari respons `/playback/v4/.../play` (endpoint subtitle Crunchyroll), `video.textTracks`, `<track src>`, lalu teks DOM.
-- File subtitle diambil dari jaringan page sendiri (cookie + signature tetap valid). Tidak menyentuh video/DRM.
-- Teks bisa tertangkap di frame berbeda dari video → diteruskan lewat service worker, disiarkan ke semua frame tab.
-- File VTT atau ASS didukung; tag styling dibuang, timing dipertahankan.
-- Cache terjemahan per string di `chrome.storage.local` (maks 3000 entri), jadi tonton ulang = instan.
+- Cue sources, in order: subtitle file from the `/playback/v4/.../play` response (Crunchyroll's subtitle endpoint), `video.textTracks`, `<track src>`, then DOM text.
+- The subtitle file is fetched from the page's own network (cookies + signature stay valid). Video/DRM is never touched.
+- Text can be captured in a different frame from the video → relayed through the service worker and broadcast to all frames in the tab.
+- VTT and ASS files are supported; styling tags are stripped, timing is preserved.
+- Translations are cached per string in `chrome.storage.local` (max 3000 entries), so rewatches are instant.
 
-## Debug kalau overlay tidak muncul
+## Debugging a missing overlay
 
-Hover ikon toolbar → tooltip berisi status terakhir.
+Hover the toolbar icon → tooltip shows the last status.
 
 - `video terdeteksi`, `net:812`, `menerjemah 60/812`, `error: …`.
-- `diag` (`src:` / `cue:` / `track:` / `que:`) ikut di console, prefix `[subx]`.
+- `diag` (`src:` / `cue:` / `track:` / `que:`) also appears in the console with the `[subx]` prefix.
 
-## Batas yang diketahui
+## Known limits
 
-- Subtitle in-band DASH (dikirim sebagai segmen video, bukan fetch) tidak bisa diambil; jalur DOM jadi cadangan.
-- API key tersimpan di `src/config.json` (lokal) dan/atau `chrome.storage.local`; keduanya per profil Chrome.
-- Playback JSON harus lewat `fetch`/XHR di frame yang sama dengan page (bukan Web Worker). Kalau tidak tertangkap, jalur DOM jadi cadangan.
-- Batch diterjemah berurutan: ±14 panggilan untuk episode 22 menit. Overlay aktif bertahap selama diterjemah.
-- `src/hook.js` bersifat sementara ikut semua frame; kalau player pindah iframe, overlay mengikuti frame yang punya `<video>`.
+- In-band DASH subtitles (delivered as video segments, not fetch) cannot be captured; the DOM path is the fallback.
+- The API key is stored in `src/config.json` (local) and/or `chrome.storage.local`; both are per Chrome profile.
+- Playback JSON must go through `fetch`/XHR in the same frame as the page (not a Web Worker). If it is not captured, the DOM path is the fallback.
+- Batches are translated sequentially: about 14 calls for a 22-minute episode. The overlay activates progressively during translation.
+- `src/hook.js` is temporarily injected into all frames; if the player moves to another iframe, the overlay follows the frame that has the `<video>`.
 
 ## Icon
 
-`icons/icon.svg` sumbernya; PNG 16/32/48/128 sudah ikut repo. Regenerate:
+`icons/icon.svg` is the source; PNGs 16/32/48/128 are committed. Regenerate:
 
 ```sh
 cd icons && for s in 16 32 48 128; do magick -background none -density 384 icon.svg -resize ${s}x${s} icon${s}.png; done
 ```
 
-## Test parser
+## Parser test
 
 ```sh
 node test/parse.test.mjs
