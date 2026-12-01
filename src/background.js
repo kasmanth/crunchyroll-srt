@@ -136,7 +136,9 @@ function extractArray(s) {
   try { return JSON.parse(s.slice(a, b + 1)); } catch (_) { return null; }
 }
 
-async function callLLM(c, batch) {
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function callLLMOnce(c, batch) {
   if (!c.model || !c.apiUrl) throw new Error('empty config — run npm run build');
   const body = {
     model: c.model,
@@ -145,7 +147,10 @@ async function callLLM(c, batch) {
       {
         role: 'system',
         content: 'Translate each string to natural casual Indonesian for subtitles. ' +
-          'The source may be any language. Keep character names, honorifics, numbers and \\n line breaks. ' +
+          'The source may be English, Japanese, or any other language: every string must come back in Indonesian. ' +
+          'Keep character names, honorifics, numbers and \\n line breaks. ' +
+          'Never copy the source unchanged and never answer in English or Japanese; ' +
+          'an English source line must be rewritten in Indonesian, not echoed. ' +
           'Return ONLY a JSON array of ' + batch.length + ' strings, same order, no commentary.',
       },
       { role: 'user', content: JSON.stringify(batch) },
@@ -175,6 +180,26 @@ async function callLLM(c, batch) {
   }
 }
 
+// Rate limit / 5xx / jaringan diulang dengan jeda; error isi batch tidak diulang
+// karena translateBatch sudah memecahnya menjadi batch lebih kecil.
+function retryable(msg) {
+  if (/^(empty config|wrong string count)/.test(msg)) return false;
+  const m = /^(\d{3}):/.exec(msg);
+  if (m) return m[1] === '429' || m[1][0] === '5';
+  return true;
+}
+
+async function callLLM(c, batch) {
+  for (let i = 0; ; i++) {
+    try { return await callLLMOnce(c, batch); }
+    catch (e) {
+      const msg = String((e && e.message) || e);
+      if (i >= 2 || !retryable(msg)) throw e;
+      await sleep(1000 * (i + 1));
+    }
+  }
+}
+
 async function getCache() {
   const r = await chrome.storage.local.get(CACHE_KEY);
   return r[CACHE_KEY] || {};
@@ -188,6 +213,142 @@ async function saveCache(cache) {
   await chrome.storage.local.set({ [CACHE_KEY]: cache });
 }
 
+const JP_RE = /[\u3040-\u30ff\u3400-\u9fff]/;
+const ID_RE = /\b(yang|dan|tidak|kamu|aku|dengan|untuk|ini|itu|adalah|akan|sudah|bisa|dari|mereka|kita|juga|saja|apa|kenapa|bagaimana)\b/gi;
+const EN_RE = /\b(the|you|your|and|is|are|to|of|that|it|this|what|do|not|have|with|for|my|we|he|she)\b/gi;
+
+// Tebakan kasar bahasa hasil. Untuk banyak cue sekaligus cukup andal; satu cue
+// pendek bisa '?', jadi contoh teks tetap dicatat.
+function langOf(text) {
+  const s = String(text || '');
+  const id = (s.match(ID_RE) || []).length;
+  const en = (s.match(EN_RE) || []).length;
+  if (id >= 2 && id > en) return 'ID';
+  return en > id ? 'EN' : '?';
+}
+
+const oneLine = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().slice(0, 40);
+
+// Hasil dianggap belum diterjemah kalau kosong, sama persis dengan sumber,
+// masih kana/kanji, atau (untuk sumber non-Jepang, mis. SRT resmi Inggris)
+// masih terlihat Inggris. Cache lama yang berisi teks seperti itu ditolak.
+function untranslated(src, outTxt) {
+  if (typeof outTxt !== 'string' || !outTxt.trim()) return true;
+  const s = String(src);
+  if (outTxt.trim() === s.trim()) return true;
+  if (JP_RE.test(s)) return JP_RE.test(outTxt);
+  return langOf(outTxt) === 'EN';
+}
+
+// Satu string gagal tidak boleh membatalkan seluruh batch: slot yang tetap
+// belum diterjemah dikembalikan sebagai string kosong (tidak dicache).
+// depth membatasi percobaan ulang agar model yang terus mengembalikan teks
+// sumber tidak membuat rekursi tanpa akhir.
+async function translateBatch(c, batch, depth) {
+  depth = depth || 0;
+  if (batch.length === 1) {
+    let got = await callLLM(c, batch).catch(() => null);
+    if (!got || untranslated(batch[0], got[0])) got = await callLLM(c, batch).catch(() => null);
+    if (!got || untranslated(batch[0], got[0])) return [''];
+    return got;
+  }
+  let got = null;
+  try { got = await callLLM(c, batch); }
+  catch (e) {
+    if (!/^wrong string count/.test(String((e && e.message) || e))) throw e;
+  }
+  if (!got) {
+    const mid = Math.ceil(batch.length / 2);
+    return (await translateBatch(c, batch.slice(0, mid), depth))
+      .concat(await translateBatch(c, batch.slice(mid), depth));
+  }
+  const bad = [];
+  got.forEach((x, j) => { if (untranslated(batch[j], x)) bad.push(j); });
+  if (!bad.length) return got;
+  if (depth >= 1) {
+    bad.forEach((j) => { got[j] = ''; });
+    return got;
+  }
+  const fixed = await translateBatch(c, bad.map((j) => batch[j]), depth + 1);
+  bad.forEach((j, k) => { got[j] = fixed[k]; });
+  return got;
+}
+
+// --- log hasil terjemah ---------------------------------------------------
+// Service worker console sulit dibuka saat menonton, jadi baris log juga ditulis
+// ke storage; halaman debug menampilkan semua key dbg:*.
+
+const BG_DBG_KEY = 'dbg:bg';
+const bgLines = [];
+function bgLog(msg) {
+  const line = new Date().toLocaleTimeString() + ' ' + msg;
+  bgLines.push(line);
+  if (bgLines.length > 60) bgLines.shift();
+  try { chrome.storage.local.set({ [BG_DBG_KEY]: { href: 'service worker (translate)', lines: bgLines } }); } catch (_) {}
+  try { console.log('[subx-bg]', msg); } catch (_) {}
+}
+
+function logResult(kind, strings, out) {
+  let empty = 0, echo = 0;
+  const bad = [];
+  strings.forEach((s, i) => {
+    const t = out[i] || '';
+    if (!t) {
+      empty++;
+      if (bad.length < 2) bad.push('EMPTY ' + oneLine(s));
+    } else if (t.trim() === s.trim()) {
+      echo++;
+      if (bad.length < 2) bad.push('ECHO ' + oneLine(s));
+    }
+  });
+  bgLog(kind + ' ' + out.length + ' strings: ok ' + (out.length - empty) +
+    ', empty ' + empty + ', echo ' + echo +
+    ', lang ' + langOf(out.join(' ')) + ', src ' + langOf(strings.join(' ')) +
+    ' | ' + oneLine(strings[0]) + ' → ' + oneLine(out[0]) +
+    (bad.length ? ' || ' + bad.join(' ; ') : ''));
+}
+
+// Cache ditulis oleh beberapa permintaan sekaligus (cue aktif + batch). Gabung
+// di dalam lock supaya hasil satu permintaan tidak menghapus hasil yang lain.
+let cacheChain = Promise.resolve();
+function saveMerged(pairs) {
+  const run = async () => {
+    if (!pairs.length) return;
+    const cache = await getCache();
+    for (const [s, t] of pairs) cache[s] = t;
+    await saveCache(cache);
+  };
+  const p = cacheChain.then(run, run);
+  cacheChain = p.catch(() => {});
+  return p;
+}
+
+// Satu episode ~14 batch. Pecah per 20 string dan kerjakan 3 grup sekaligus
+// supaya total waktu tunggu turun, tanpa mengubah urutan hasil.
+const GROUP = 20;
+const PARALLEL = 3;
+
+async function translateMiss(c, sources) {
+  const out = new Array(sources.length);
+  const jobs = [];
+  for (let i = 0; i < sources.length; i += GROUP) jobs.push({ at: i, src: sources.slice(i, i + GROUP) });
+  let next = 0;
+  async function worker() {
+    while (next < jobs.length) {
+      const job = jobs[next++];
+      let got;
+      try { got = await translateBatch(c, job.src); }
+      catch (e) {
+        bgLog('group failed (' + job.src.length + '): ' + String((e && e.message) || e).slice(0, 120));
+        got = job.src.map(() => '');
+      }
+      for (let k = 0; k < job.src.length; k++) out[job.at + k] = got[k] || '';
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(PARALLEL, jobs.length) }, worker));
+  return out;
+}
+
 async function translate(strings) {
   const c = await cfg();
   const cache = await getCache();
@@ -195,24 +356,22 @@ async function translate(strings) {
   const miss = [];
   strings.forEach((s, i) => {
     const hit = cache[s];
-    if (typeof hit === 'string' && hit) out[i] = hit;
+    if (typeof hit === 'string' && hit && !untranslated(s, hit)) out[i] = hit;
     else miss.push(i);
   });
-  if (!miss.length) return out;
-
-  const batch = miss.map((i) => strings[i]);
-  let got;
-  try {
-    got = await callLLM(c, batch);
-  } catch (e1) {
-    try { got = await callLLM(c, batch); }
-    catch (e2) { throw new Error(String(e2.message || e2)); }
+  if (!miss.length) {
+    logResult('cache', strings, out);
+    return out;
   }
+
+  const got = await translateMiss(c, miss.map((i) => strings[i]));
+  const pairs = [];
   miss.forEach((i, j) => {
-    out[i] = got[j] || strings[i];
-    if (got[j]) cache[strings[i]] = got[j];
+    out[i] = got[j] || '';
+    if (got[j]) pairs.push([strings[i], got[j]]);
   });
-  await saveCache(cache);
+  await saveMerged(pairs);
+  logResult('translate', strings, out);
   return out;
 }
 
@@ -263,6 +422,15 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (tabId != null) chrome.tabs.reload(tabId);
     reply({ ok: true });
     return;
+  }
+  if (msg.type === 'retranslate') {
+    const target = msg.tabId != null ? msg.tabId : tabId;
+    if (target == null) { reply({ ok: false, err: 'video tab not found' }); return; }
+    chrome.tabs.sendMessage(target, { type: 'retranslate' }).then(
+      (r) => reply(r || { ok: false, err: 'no video frame answered' }),
+      (e) => reply({ ok: false, err: String(e.message || e) }),
+    );
+    return true;
   }
   if (msg.type === 'toggle' || msg.type === 'setEnabled') {
     const want = msg.type === 'setEnabled' ? !!msg.value : null;

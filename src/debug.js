@@ -40,6 +40,16 @@ $('#reloadTabs').addEventListener('click', async () => {
   say(r && r.ok ? 'reloaded ' + r.count + ' tab(s)' : 'failed: ' + ((r && r.err) || '?'), r && r.ok ? 'ok' : 'err');
 });
 
+$('#retry').addEventListener('click', async () => {
+  const tabs = await crTabs();
+  const tabId = tabs.length ? tabs[0].id : undefined;
+  if (tabId == null) return say('Crunchyroll tab not found', 'err');
+  const r = await send({ type: 'retranslate', tabId });
+  say(r && r.ok ? 'retranslate: ' + r.pending + ' cue(s) pending' : 'failed: ' + ((r && r.err) || '?'),
+    r && r.ok ? 'ok' : 'err');
+  await loadFrames();
+});
+
 $('#reloadCfg').addEventListener('click', async () => {
   const r = await send({ type: 'reloadConfig' });
   say(r && r.ok ? 'config: ' + (r.model || 'EMPTY') + (r.configError ? ' · ' + r.configError : '') : 'failed',

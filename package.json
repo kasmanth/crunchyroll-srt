@@ -3,6 +3,6 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "node test/parse.test.mjs && node test/content.test.mjs"
+    "test": "node test/parse.test.mjs && node test/translate.test.mjs && node test/order.test.mjs && node test/content.test.mjs && node test/retry.test.mjs && node test/partial.test.mjs"
   }
 }
