@@ -131,4 +131,15 @@ video.currentTime = 11;
 pump(2);
 assert.equal(overlay.firstChild.textContent, 'ID:こんにちは', 'cue manual tampil');
 
+// Pindah episode tanpa reload: SRT baru harus menggantikan cue episode lama.
+const vtt2 = 'WEBVTT\n\n1\n00:00:01.000 --> 00:00:04.000\nBrand new line\n';
+ctx.location.href = 'https://www.crunchyroll.com/watch/X2/ep-two';
+ctx.location.pathname = '/watch/X2/ep-two';
+msgListeners[0]({ source: vm.runInContext('window', ctx), data: { __subx: 1, kind: 'sub', url: 'https://x/sub2.vtt', text: vtt2 } });
+await new Promise((r) => setTimeout(r, 10));
+assert.ok(translated.includes('Brand new line'), 'SRT episode baru diproses');
+video.currentTime = 2;
+pump(2);
+assert.equal(overlay.firstChild.textContent, 'ID:Brand new line', 'cue episode baru tampil');
+
 console.log('content: ok');

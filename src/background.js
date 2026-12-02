@@ -200,6 +200,40 @@ async function callLLM(c, batch) {
   }
 }
 
+// Cache terjemahan dipisah per judul episode di URL. Judul berubah → entri
+// episode lama dibuang supaya kalimat yang sama tidak memakai hasil lama.
+const CACHE_SCOPE_KEY = 'tcacheScope';
+const SCOPE_SEP = '\u0000';
+let cacheScope;
+
+function pageKey(tabUrl) {
+  if (!tabUrl) return null;
+  try {
+    const u = new URL(tabUrl);
+    if (!/(^|\.)crunchyroll\.com$/i.test(u.hostname)) return null;
+    return u.pathname;
+  } catch (_) { return null; }
+}
+
+const cacheId = (scope, s) => (scope == null ? s : scope + SCOPE_SEP + s);
+
+async function useScope(scope) {
+  if (scope == null) return;
+  if (cacheScope === undefined) {
+    const r = await chrome.storage.local.get({ [CACHE_SCOPE_KEY]: '' });
+    cacheScope = r[CACHE_SCOPE_KEY] || '';
+  }
+  if (cacheScope === scope) return;
+  cacheScope = scope;
+  const cache = await getCache();
+  for (const k of Object.keys(cache)) {
+    const i = k.indexOf(SCOPE_SEP);
+    if (i < 0 || k.slice(0, i) !== scope) delete cache[k];
+  }
+  await saveCache(cache);
+  await chrome.storage.local.set({ [CACHE_SCOPE_KEY]: scope });
+}
+
 async function getCache() {
   const r = await chrome.storage.local.get(CACHE_KEY);
   return r[CACHE_KEY] || {};
@@ -349,13 +383,14 @@ async function translateMiss(c, sources) {
   return out;
 }
 
-async function translate(strings) {
+async function translate(strings, scope) {
   const c = await cfg();
+  await useScope(scope);
   const cache = await getCache();
   const out = new Array(strings.length);
   const miss = [];
   strings.forEach((s, i) => {
-    const hit = cache[s];
+    const hit = cache[cacheId(scope, s)];
     if (typeof hit === 'string' && hit && !untranslated(s, hit)) out[i] = hit;
     else miss.push(i);
   });
@@ -368,7 +403,7 @@ async function translate(strings) {
   const pairs = [];
   miss.forEach((i, j) => {
     out[i] = got[j] || '';
-    if (got[j]) pairs.push([strings[i], got[j]]);
+    if (got[j]) pairs.push([cacheId(scope, strings[i]), got[j]]);
   });
   await saveMerged(pairs);
   logResult('translate', strings, out);
@@ -449,7 +484,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   }
   if (msg.type === 'translate') {
     if (!Array.isArray(msg.strings) || !msg.strings.length) { reply({ ok: true, out: [] }); return; }
-    translate(msg.strings).then(
+    translate(msg.strings, pageKey(sender && sender.tab && sender.tab.url)).then(
       (out) => reply({ ok: true, out }),
       (e) => reply({ ok: false, err: String(e.message || e) }),
     );

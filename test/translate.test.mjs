@@ -144,4 +144,23 @@ assert.equal(r.out[0], 'ID:line 0', 'urutan hasil grup pertama');
 assert.equal(r.out[44], 'ID:line 44', 'urutan hasil grup terakhir');
 assert.equal(storage.tcache['line 44'], 'ID:line 44', 'cache hasil paralel tersimpan');
 
+// 10. Cache per judul episode: pindah episode membuang cache lama.
+function translateAs(strings, url) {
+  return new Promise((resolve) => {
+    const ret = chrome.__onMessage({ type: 'translate', strings }, { tab: { url } }, resolve);
+    assert.equal(ret, true, 'listener harus async');
+  });
+}
+storage.tcache = {};
+let seq = 0;
+handler = (batch) => batch.map((s) => 'v' + (++seq) + ':' + s);
+r = await translateAs(['Same line'], 'https://www.crunchyroll.com/watch/G1/ep-one');
+assert.equal(r.out[0], 'v1:Same line');
+assert.ok(Object.keys(storage.tcache).some((k) => k.indexOf('/watch/G1/ep-one\u0000') === 0), 'cache memakai judul URL');
+r = await translateAs(['Same line'], 'https://www.crunchyroll.com/watch/G2/ep-two');
+assert.equal(r.out[0], 'v2:Same line', 'episode baru diterjemah ulang, bukan memakai cache lama');
+assert.ok(Object.keys(storage.tcache).every((k) => k.indexOf('/watch/G2/ep-two\u0000') === 0), 'cache episode lama dibersihkan');
+r = await translateAs(['Same line'], 'https://www.crunchyroll.com/watch/G1/ep-one');
+assert.equal(r.out[0], 'v3:Same line', 'kembali ke episode lama juga terjemah ulang');
+
 console.log('translate: ok');

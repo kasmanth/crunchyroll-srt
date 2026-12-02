@@ -20,6 +20,7 @@
   const queue = [];
   const dom = { el: null, text: '', seq: 0, shownAt: 0, idLogged: false };
   let pendingFile = null; // teks subtitle yang datang sebelum <video> ada
+  let lastHref = location.href;
 
   const log = (...a) => { try { console.log('[subx]', ...a); } catch (_) { } };
   const status = (m) => { try { chrome.storage.local.set({ lastStatus: m }); } catch (_) { } };
@@ -103,12 +104,26 @@
     if (S.overlay) { S.overlay.style.display = 'none'; S.overlay.firstChild.textContent = ''; }
   }
 
+  function checkNav() {
+    if (location.href === lastHref) return false;
+    lastHref = location.href;
+    resetCues();
+    seenUrls.clear();
+    tried.clear();
+    seenCue.clear();
+    pendingFile = null;
+    dbgLine('navigate ' + shortUrl(location.href));
+    status('episode changed — waiting for subtitles');
+    return true;
+  }
+
   // --- sumber 1: file subtitle utuh dari jaringan --------------------------
 
   // Teks file bisa tertangkap di frame lain (player/iframe), jadi diteruskan ke SW
   // lalu disiarkan ke semua frame; hanya frame yang punya <video> yang mengolah.
   function onSubText(text, url, fromSW, manual, preload) {
     if (!text || !url) return;
+    checkNav();
     if (!fromSW) send({ type: 'subText', text: text, url: url });
     if (!S.video) { pendingFile = { text: text, url: url, manual: !!manual, preload: !!preload }; return; }
     if (!S.enabled) return;
@@ -198,6 +213,7 @@
   }
 
   function onInfo(json) {
+    checkNav();
     let data;
     try { data = JSON.parse(json); }
     catch (err) { dbgLine('info is not JSON: ' + String(err.message || err).slice(0, 60)); return; }
@@ -493,6 +509,7 @@
 
   function tick() {
     requestAnimationFrame(tick);
+    checkNav();
     let v = null;
     try { v = document.querySelector('video'); } catch (_) { }
     if (v !== S.video) {

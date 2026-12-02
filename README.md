@@ -46,7 +46,7 @@ flowchart LR
 - The subtitle file is fetched from the page's own network (cookies + signature stay valid). Video/DRM is never touched.
 - Text can be captured in a different frame from the video → relayed through the service worker and broadcast to all frames in the tab.
 - VTT, SRT, and ASS files are supported; styling tags are stripped, timing is preserved.
-- Translations are cached per string in `chrome.storage.local` (max 3000 entries), so rewatches are instant.
+- Translations are cached per string, scoped by the episode title in the URL (max 3000 entries), so rewatches are instant while a new episode never reuses another episode's translations.
 
 ## Manual subtitle (jimaku.cc)
 
