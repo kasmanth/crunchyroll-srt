@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Crunchyroll Subtitle</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 13px/1.45 system-ui, sans-serif; margin: 0; padding: 10px; width: 320px; }
+  h1 { font-size: 13px; margin: 0 0 8px; }
+  h2 { font-size: 12px; margin: 14px 0 6px; font-weight: 600; }
+  button { font: inherit; padding: 5px 10px; }
+  #enabled { width: 100%; border-radius: 6px; }
+  #enabled.on { background: #6D28D9; color: #fff; border: 1px solid #6D28D9; }
+  input[type=text] { font: inherit; padding: 5px 6px; width: 100%; box-sizing: border-box; margin-bottom: 6px; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .muted { color: #777; font-size: 11px; margin: 4px 0 0; }
+  .err { color: #c00; } .ok { color: #0a7; }
+  code { font-family: ui-monospace, monospace; }
+  #status { white-space: pre-line; }
+</style>
+</head>
+<body>
+<h1>Crunchyroll Subtitle</h1>
+<button id="enabled">…</button>
+<p class="muted" id="status">—</p>
+
+<h2>Subtitle manual (jimaku.cc)</h2>
+<input type="text" id="url" placeholder="https://jimaku.cc/entry/…/download/….srt">
+<div class="row">
+  <button id="load">Load</button>
+  <span class="muted">klik kanan link file → Copy link address</span>
+</div>
+<p class="muted" id="msg"></p>
+
+<h2>Sync cue</h2>
+<div class="row">
+  <button id="offMinus">−0.1 s</button>
+  <button id="offPlus">+0.1 s</button>
+  <button id="offReset">Reset</button>
+  <span id="off" style="margin-left:auto;font-variant-numeric:tabular-nums">—</span>
+</div>
+<p class="muted">Positif = cue muncul lebih lambat. Tombol <code>[</code> <code>]</code> <code>\</code> di tab video juga jalan.</p>
+<button id="debug">Debug page</button>
+<script src="popup.js"></script>
+</body>
+</html>

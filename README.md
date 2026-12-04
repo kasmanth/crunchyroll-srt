@@ -10,8 +10,8 @@ The original stays below (unchanged). The translation is a separate overlay.
 2. `chrome://extensions` → Developer mode → **Load unpacked** → select this folder.
 3. Open a Crunchyroll episode. The translation overlay appears above the original subtitles.
 
-The toolbar icon is the on/off button. Active: colored + `ID` badge. Inactive: gray + no badge.
-Hovering the icon shows the last status (`video detected`, `net:812`, `error: …`).
+Click the toolbar icon to open the panel: on/off toggle, subtitle sync buttons, last status (`video detected`, `net:812`, `error: …`), and the manual subtitle field. Active: colored icon + `ID` badge. Inactive: gray + no badge.
+Clicking the toggle also reloads the Crunchyroll tabs (the subtitle source is re-read on load). Right-click the icon → **Crunchyroll Subtitle: Debug** for per-frame logs.
 
 `.env` is read once at build time and written to `src/config.json`. Change `.env` → `npm run build` → reload the extension.
 The API key never enters the UI.
@@ -52,11 +52,12 @@ flowchart LR
 
 Use this when automatic capture fails (for example, in-band DASH subtitles):
 
-1. Right-click the toolbar icon → **Crunchyroll Subtitle: Debug**.
-2. In the debug page, click the **jimaku.cc** link (opens a new tab), open the anime entry, then right-click the subtitle file link and choose **Copy link address**.
-3. Paste that direct `…/download/….srt` link into **Manual subtitle URL** and press **Load**.
+1. Open [jimaku.cc](https://jimaku.cc/) in a tab, open the anime entry, then right-click the subtitle file link and choose **Copy link address**.
+2. In the Crunchyroll episode tab, click the toolbar icon. Paste that direct `…/download/….srt` link into **Manual subtitle** and press **Load**.
 
 The whole file is translated first, then the video tab reloads. The link is stored for that page, so the reloaded page renders Indonesian cues immediately from cache. Use the file link, not the entry page. Any source language is translated to Indonesian; files already in Indonesian are skipped.
+
+If the manual SRT does not line up with the video, fix it live: the panel has **−0.1 s / +0.1 s / Reset** (positive = cues later), and in the video tab `[` shows cues 0.1 s earlier, `]` 0.1 s later, `\` resets to 0. A small toast shows the offset in the page; the panel shows the current value. The value is stored per page, so it survives the post-translation reload, and it applies to any cue source.
 
 ## Debugging a missing overlay
 

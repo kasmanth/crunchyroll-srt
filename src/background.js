@@ -1,6 +1,6 @@
 // Service worker: panggil API OpenAI-compatible, cache per string, relay antar frame.
-// Listener dipasang synchronous di top-level supaya toggle ikon tetap jalan
-// walau src/config.js belum ada / gagal di-import.
+// Listener dipasang synchronous di top-level supaya panel popup tetap bisa
+// toggle walau src/config.js belum ada / gagal di-import.
 const FALLBACK = { enabled: true, provider: '', model: '', apiUrl: '', apiKey: '', header: '{}' };
 const CACHE_KEY = 'tcache';
 const CACHE_MAX = 3000;
@@ -30,7 +30,7 @@ async function cfg() {
   return Object.assign({}, d, { enabled: r.enabled !== false });
 }
 
-// --- ikon toolbar = toggle ------------------------------------------------
+// --- ikon toolbar = status -------------------------------------------------
 
 async function syncAction() {
   try {
@@ -41,7 +41,7 @@ async function syncAction() {
     await chrome.action.setTitle({
       title: 'Crunchyroll Subtitle: ' + (on ? 'active' : 'inactive') +
         (r.lastStatus ? ' · ' + r.lastStatus : '') +
-        '\nClick = ' + (on ? 'disable' : 'enable') + ' · right-click = debug',
+        '\nclick = panel · right-click = debug',
     });
   } catch (e) {
     console.warn('syncAction failed', e);
@@ -62,14 +62,6 @@ async function reloadCrTabs() {
     return tabs.length;
   } catch (_) { return 0; }
 }
-
-async function toggle() {
-  const r = await chrome.storage.local.get({ enabled: true });
-  const next = await setEnabled(r.enabled === false);
-  if (next) reloadCrTabs();
-}
-
-chrome.action.onClicked.addListener(toggle);
 
 chrome.storage.onChanged.addListener((ch, area) => {
   if (area === 'local' && (ch.enabled || ch.lastStatus)) syncAction();
@@ -470,7 +462,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg.type === 'toggle' || msg.type === 'setEnabled') {
     const want = msg.type === 'setEnabled' ? !!msg.value : null;
     chrome.storage.local.get({ enabled: true }).then(
-      (r) => setEnabled(want == null ? r.enabled === false : want).then((v) => reply({ ok: true, enabled: v })),
+      (r) => setEnabled(want == null ? r.enabled === false : want).then(
+        (v) => { if (v) reloadCrTabs(); return reply({ ok: true, enabled: v }); },
+      ),
       (e) => reply({ ok: false, err: String(e) }),
     );
     return true;

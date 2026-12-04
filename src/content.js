@@ -12,7 +12,7 @@
 
   const S = {
     cues: null, overlay: null, video: null, text: '', enabled: true, src: '', lastScan: 0, gen: 0,
-    ready: false, total: 0, done: 0, progressAt: 0
+    ready: false, total: 0, done: 0, progressAt: 0, off: 0
   };
   const seenUrls = new Set();   // url yang sudah diterjemah
   const tried = new Set();      // url yang sudah diminta fetch (hindari permintaan berulang)
@@ -87,6 +87,61 @@
     return best >= 0 && a[best].e > t ? a[best] : null;
   }
 
+  // --- offset cue (sinkron subtitle manual) --------------------------------
+  // [ = lebih cepat, ] = lebih lambat, \ = nol. Disimpan per halaman, jadi
+  // tetap berlaku setelah reload pasca-terjemahan.
+
+  const OFF_STEP = 100;
+  const OFF_MAX = 30000;
+  let toastEl = null;
+  let toastTimer = 0;
+
+  function toast(msg) {
+    const host = document.fullscreenElement || document.body;
+    if (!toastEl) {
+      toastEl = document.createElement('div');
+      toastEl.style.cssText = 'position:fixed;right:3vw;top:9vh;z-index:' + MAX_POS +
+        ';font:600 14px/1.4 system-ui,sans-serif;color:#fff;background:rgba(0,0,0,.65);' +
+        'padding:3px 9px;border-radius:6px;pointer-events:none;';
+    }
+    if (toastEl.parentElement !== host) host.appendChild(toastEl);
+    toastEl.textContent = msg;
+    toastEl.style.display = 'block';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { if (toastEl) toastEl.style.display = 'none'; }, 1200);
+  }
+
+  function setOff(ms) {
+    S.off = Math.max(-OFF_MAX, Math.min(OFF_MAX, Math.round(ms / OFF_STEP) * OFF_STEP));
+    try { chrome.storage.local.set({ subOff: { href: location.href, ms: S.off } }); } catch (_) { }
+    dbgLine('offset ' + S.off + 'ms');
+    toast((S.off >= 0 ? '+' : '') + (S.off / 1000).toFixed(1) + 's');
+  }
+
+  function loadOff() {
+    const href = location.href;
+    try {
+      chrome.storage.local.get({ subOff: null }, (r) => {
+        S.off = r.subOff && r.subOff.href === href ? r.subOff.ms || 0 : 0;
+      });
+    } catch (_) { }
+  }
+
+  addEventListener('keydown', (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const tag = e.target && e.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) return;
+    if (e.key === '[') setOff(S.off - OFF_STEP);
+    else if (e.key === ']') setOff(S.off + OFF_STEP);
+    else if (e.key === '\\') setOff(0);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+
+  // Playhead yang dipakai untuk memilih cue, sudah dikoreksi offset.
+  const playhead = () => (S.video ? S.video.currentTime : 0) - S.off / 1000;
+
   function resetCues() {
     S.gen++;
     S.ready = false;
@@ -112,6 +167,8 @@
     tried.clear();
     seenCue.clear();
     pendingFile = null;
+    S.off = 0;
+    loadOff();
     dbgLine('navigate ' + shortUrl(location.href));
     status('episode changed — waiting for subtitles');
     return true;
@@ -164,7 +221,7 @@
     // Mulai dari posisi playhead (resume/skip), bukan dari cue pertama, supaya
     // cue yang sedang/akan tampil diterjemah lebih dulu.
     const v = S.video;
-    const at = v ? v.currentTime : 0;
+    const at = playhead();
     let head = cues.findIndex((c) => c.e >= at);
     if (head < 0) head = 0;
     const near = cues.slice(head, head + CHUNK * 4);
@@ -173,7 +230,7 @@
     for (const c of far) queue.push(c);
     // Cue yang sedang tampil diterjemah duluan supaya overlay tidak kosong
     // selama batch satu file (~1 menit untuk 60 cue) selesai.
-    const nowCue = v ? findCue(v.currentTime) : null;
+    const nowCue = v ? findCue(playhead()) : null;
     if (!preload && nowCue && !nowCue.tr) {
       const qi = queue.indexOf(nowCue);
       if (qi >= 0) queue.splice(qi, 1);
@@ -530,7 +587,7 @@
     if (now - S.lastScan > SCAN_MS) { S.lastScan = now; scan(); }
 
     if ((S.src === 'net' || S.src === 'track') && S.cues && S.cues.length) {
-      const cue = findCue(v.currentTime);
+      const cue = findCue(playhead());
       const pct = S.total ? Math.min(99, Math.floor((S.done * 100) / S.total)) : 0;
       if (S.src === 'net' && S.done === 0) {
         paint('Terjemahan sedang disiapkan ' + pct + '%\nPause dulu dan tunggu sampai selesai');
@@ -568,6 +625,13 @@
   try {
     chrome.runtime.onMessage.addListener((m, _sender, reply) => {
       if (!m) return;
+      if (m.type === 'offset') {
+        // Hanya frame yang punya <video> yang menjawab; frame lain diam.
+        if (!S.video) return;
+        if (typeof m.ms === 'number' && isFinite(m.ms)) setOff(m.ms);
+        reply({ ok: true, ms: S.off });
+        return;
+      }
       if (m.type === 'retranslate') {
         // Hanya frame yang punya cue yang menjawab.
         if (!S.cues || !S.cues.length) return;
@@ -600,6 +664,7 @@
   } catch (_) { }
 
   requestAnimationFrame(tick);
+  try { loadOff(); } catch (_) { }
   let ver = '?';
   try { ver = chrome.runtime.getManifest().version; } catch (_) { }
   dbgLine('boot v' + ver + ' ' + location.host + location.pathname.slice(0, 60));

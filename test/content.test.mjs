@@ -36,6 +36,7 @@ const video = {
 
 const rafQueue = [];
 const msgListeners = [];
+const keydownListeners = [];
 const body = makeEl('body');
 const document = {
   body,
@@ -81,7 +82,10 @@ const ctx = {
   chrome,
   location: { href: 'https://www.crunchyroll.com/watch/X1/ep', host: 'www.crunchyroll.com', pathname: '/watch/X1/ep' },
 };
-ctx.addEventListener = (type, fn) => { if (type === 'message') msgListeners.push(fn); };
+ctx.addEventListener = (type, fn) => {
+  if (type === 'message') msgListeners.push(fn);
+  else if (type === 'keydown') keydownListeners.push(fn);
+};
 ctx.postMessage = () => {};
 
 vm.createContext(ctx);
@@ -141,5 +145,40 @@ assert.ok(translated.includes('Brand new line'), 'SRT episode baru diproses');
 video.currentTime = 2;
 pump(2);
 assert.equal(overlay.firstChild.textContent, 'ID:Brand new line', 'cue episode baru tampil');
+
+// Offset cue: ] menunda, [ memajukan, \\ reset. Disimpan per halaman.
+assert.equal(keydownListeners.length, 1, 'listener keydown terpasang');
+const key = (k) => keydownListeners[0]({
+  key: k, target: { tagName: 'BODY' }, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false,
+  preventDefault() {}, stopPropagation() {},
+});
+video.currentTime = 1;
+pump(2);
+assert.equal(overlay.firstChild.textContent, 'ID:Brand new line');
+key(']');
+key(']');
+pump(2);
+assert.equal(overlay.firstChild.textContent, '', 'offset +0.2s menunda cue');
+assert.equal(storage.subOff.ms, 200, 'offset disimpan');
+assert.equal(storage.subOff.href, ctx.location.href, 'offset disimpan per halaman');
+video.currentTime = 1.25;
+pump(2);
+assert.equal(overlay.firstChild.textContent, 'ID:Brand new line', 'cue tampil setelah +0.2s');
+video.currentTime = 1;
+pump(2);
+assert.equal(overlay.firstChild.textContent, '', 'playhead +0.2s masih sebelum cue');
+key('\\');
+pump(2);
+assert.equal(overlay.firstChild.textContent, 'ID:Brand new line', 'reset offset menampilkan cue lagi');
+
+// Popup mengatur offset lewat pesan; frame tanpa video tidak menjawab.
+let offReply = null;
+rtListeners[0]({ type: 'offset', ms: 200 }, {}, (r) => { offReply = r; });
+pump(2);
+assert.equal(offReply && offReply.ms, 200, 'pesan offset mengubah nilai');
+assert.equal(overlay.firstChild.textContent, '', 'pesan offset menunda cue');
+rtListeners[0]({ type: 'offset', ms: 0 }, {}, () => {});
+pump(2);
+assert.equal(overlay.firstChild.textContent, 'ID:Brand new line', 'pesan offset 0 menampilkan cue lagi');
 
 console.log('content: ok');

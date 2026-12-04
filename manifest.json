@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Crunchyroll Subtitle",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Terjemah subtitle Crunchyroll ke Indonesia, ditampilkan di atas video.",
   "minimum_chrome_version": "111",
   "permissions": [
@@ -17,6 +17,7 @@
   },
   "action": {
     "default_title": "Subtitle Crunchyroll",
+    "default_popup": "src/popup.html",
     "default_icon": {
       "16": "icons/icon16.png",
       "32": "icons/icon32.png",

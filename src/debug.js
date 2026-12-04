@@ -20,7 +20,7 @@ async function crTabs() {
 
 async function loadState() {
   const r = await send({ type: 'state' });
-  const s = await chrome.storage.local.get({ lastStatus: '—', diag: '—', enabled: null, lastToggle: '—', lastConfigError: '' });
+  const s = await chrome.storage.local.get({ lastStatus: '—', diag: '—', enabled: null, lastToggle: '—', lastConfigError: '', subOff: null });
   if (!r || !r.ok) { stateEl.textContent = 'config unreadable: ' + ((r && r.err) || '?'); return; }
   let host = r.apiUrl || '-';
   try { host = new URL(r.apiUrl).host; } catch (_) {}
@@ -30,6 +30,7 @@ async function loadState() {
     '\nmodel=' + (r.model || 'EMPTY') +
     ' · host=' + host +
     ' · key=' + (r.hasKey ? 'present' : 'EMPTY') +
+    ' · offset=' + (s.subOff ? (s.subOff.ms / 1000).toFixed(1) + 's ' + String(s.subOff.href).replace(/^https?:\/\/[^/]+/, '') : '0s') +
     (r.configError ? '\nCONFIG ERROR: ' + r.configError : '') +
     '\nstatus=' + s.lastStatus +
     '\ndiag=' + s.diag;
