@@ -590,7 +590,7 @@
       const cue = findCue(playhead());
       const pct = S.total ? Math.min(99, Math.floor((S.done * 100) / S.total)) : 0;
       if (S.src === 'net' && S.done === 0) {
-        paint('Terjemahan sedang disiapkan ' + pct + '%\nPause dulu dan tunggu sampai selesai');
+        paint('Terjemahan sedang disiapkan ' + '\nPause dulu dan tunggu sampai selesai');
       } else if (S.src === 'net' && S.done < S.total) {
         // Sudah ada hasil → boleh ditonton sambil sisanya diterjemah.
         //        paint((cue && cue.tr ? cue.tr + '\n' : '') + '[' + pct + '%]');
